@@ -9,7 +9,7 @@ An open-source scripted loadable module for **3D Slicer (v5.x+)** designed to ex
 In oral and maxillofacial surgical planning and 3D morphometric analysis, tools such as *Model to Model Distance* generate color maps rendered dynamically via GPU Lookup Tables. Standard mesh exporters typically discard scalar color mappings or apply polygon decimation filters that degrade metric precision.
 
 **Quantification Color Exporter** solves this workflow gap:
-* **Strict Explicit Selection (No Automatic Fallback):** Strictly targets the `vtkMRMLModelNode` explicitly selected by the user in the **Subject Hierarchy** (`Data` module), preventing accidental exports of background or unintended scene nodes.
+* **Explicit UI Model Selector (No Automatic Fallback):** Features a dedicated node selector dropdown (`Model to export`) defaulting to `None`, ensuring the user explicitly chooses the target `vtkMRMLModelNode` without accidental exports of unintended scene nodes.
 * **Full-Resolution Vertex Color Baking:** Maps the active scalar array and calibrated `Displayed Scalar Range` from the `Models` module into permanent 8-bit `RGB` vertex attributes (`vtkUnsignedCharArray`) without mesh decimation.
 * **True RAS World Coordinates:** Explicitly applies any parent `vtkMRMLTransformNode` (`GetTransformToWorld`) via `vtkTransformPolyDataFilter` so exported meshes maintain exact anatomical alignment in **RAS** (*Right-Anterior-Superior*) space.
 * **Web and Clinical Interoperability:** Exports binary `.ply` and web-ready `.glb` (glTF 2.0) files for interactive review in web browsers, mobile devices, Blender, or Sketchfab without requiring specialized medical imaging software.
@@ -24,7 +24,7 @@ In oral and maxillofacial surgical planning and 3D morphometric analysis, tools 
 
 ### 2. Module Interface and Export
 ![Quantification Color Exporter UI](docs/images/02-module-ui.png)
-*Explicit Subject Hierarchy model detection, output directory configuration, and RAS export.*
+*Dedicated model selector dropdown, output directory configuration, and RAS export.*
 
 ### 3. External Web / 3D Viewer Verification (.GLB)
 ![GLB Result with Baked Vertex Colors](docs/images/03-glb-viewer-result.png)
@@ -58,17 +58,16 @@ No compilation is required. Follow these steps to install the module locally in 
 ## Quick Start Guide
 
 1. Load or compute your quantified 3D model in 3D Slicer and configure the desired color scale and range under **`Models` > `Scalars` > `Displayed Range`**.
-2. Open the **`Data`** module and **explicitly select** the target model node in the **Subject Hierarchy** tree.
-3. Navigate to **`Quantification Tools` > `Quantification Color Exporter`**.
+2. Navigate to **`Quantification Tools` > `Quantification Color Exporter`**.
+3. Use the **`Model to export`** dropdown selector to explicitly choose the target 3D model node.
 4. Select the **Output directory** and **Output format** (`GLB (.glb)`, `PLY (.ply)`, or `Both (.glb and .ply)`).
 5. Click **`Export Selected Model (RAS + Baked Colors)`**.
 
 ---
 
-## Authors and Credits
+## Author
 
 * **Esteban Barreiro** — [Ágora 3D Academy](https://agora3dstudio.com) *(Module architecture and development, created using Google Gemini)*.
-* **Álvaro Germaín Zapata Mora** — *Clinical validation and oral & maxillofacial radiology use cases*.
 
 ---
 

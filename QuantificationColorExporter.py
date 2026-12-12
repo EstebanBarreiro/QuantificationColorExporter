@@ -16,17 +16,16 @@ class QuantificationColorExporter(ScriptedLoadableModule):
         self.parent.categories = ["Quantification Tools"]
         self.parent.dependencies = []
         self.parent.contributors = [
-            "Esteban Barreiro (Ágora 3D Academy)",
+            "Esteban Barreiro (Ágora 3D Academy)"
         ]
         self.parent.helpText = (
             "Extracts scalar quantification values (e.g., Absolute Closest Point distances, "
-            "thickness maps) from the model explicitly selected in the interface, applies parent "
-            "transforms into true RAS world coordinates, bakes the active Lookup Table (LUT) into "
-            "8-bit RGB vertex colors, and exports full-resolution .glb and .ply files."
+            "thickness maps) from the model selected in the module's dropdown selector, applies "
+            "parent transforms into true RAS world coordinates, bakes the active Lookup Table (LUT) "
+            "into 8-bit RGB vertex colors, and exports full-resolution .glb and .ply files."
         )
         self.parent.acknowledgementText = (
-            "Created by Esteban Barreiro (Ágora 3D Academy) using Google Gemini, "
-            "with clinical validation by Álvaro Germaín Zapata Mora."
+            "Created by Esteban Barreiro (Ágora 3D Academy) using Google Gemini."
         )
 
 
@@ -43,6 +42,19 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
 
         parametersFormLayout = qt.QFormLayout(parametersCollapsibleButton)
 
+        # Model selector dropdown (explicit selection required, defaults to None)
+        self.modelSelector = slicer.qMRMLNodeComboBox()
+        self.modelSelector.nodeTypes = ["vtkMRMLModelNode"]
+        self.modelSelector.selectNodeUponCreation = False
+        self.modelSelector.addEnabled = False
+        self.modelSelector.removeEnabled = False
+        self.modelSelector.noneEnabled = True
+        self.modelSelector.showHidden = False
+        self.modelSelector.showChildNodeTypes = False
+        self.modelSelector.setMRMLScene(slicer.mrmlScene)
+        self.modelSelector.setToolTip("Select the quantified 3D model node to export.")
+        parametersFormLayout.addRow("Model to export:", self.modelSelector)
+
         # Output directory selector
         self.outputDirectoryButton = ctk.ctkDirectoryButton()
         self.outputDirectoryButton.directory = os.path.expanduser("~/Desktop")
@@ -58,7 +70,7 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
         # Primary export action button
         self.exportButton = qt.QPushButton("Export Selected Model (RAS + Baked Colors)")
         self.exportButton.toolTip = (
-            "Exports the model explicitly selected in Subject Hierarchy in RAS coordinates "
+            "Exports the model chosen in the selector above in RAS coordinates "
             "with baked RGB vertex colors."
         )
         self.exportButton.setStyleSheet(
@@ -71,11 +83,12 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
 
     def onExportButton(self):
         logic = QuantificationColorExporterLogic()
+        modelNode = self.modelSelector.currentNode()
         outputDir = self.outputDirectoryButton.directory
         formatChoice = self.formatComboBox.currentText
 
         try:
-            exportedFiles = logic.exportSelectedModel(outputDir, formatChoice)
+            exportedFiles = logic.exportModel(modelNode, outputDir, formatChoice)
             filesList = "\n".join(exportedFiles)
             qt.QMessageBox.information(
                 slicer.util.mainWindow(),
@@ -90,29 +103,6 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
 # 3. PROCESSING LOGIC, RAS TRANSFORMATION & VERTEX COLOR BAKING
 # =========================================================================
 class QuantificationColorExporterLogic(ScriptedLoadableModuleLogic):
-    def getSelectedModelNode(self):
-        """
-        Returns the vtkMRMLModelNode currently selected in Subject Hierarchy.
-        Returns None if no valid model node is explicitly selected.
-        """
-        shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-        if not shNode:
-            return None
-
-        try:
-            shDataWidget = slicer.app.moduleManager().module("Data").widgetRepresentation()
-            shTreeView = shDataWidget.findChild(slicer.qMRMLSubjectHierarchyTreeView)
-            if shTreeView:
-                selectedItemID = shTreeView.currentItem()
-                if selectedItemID:
-                    dataNode = shNode.GetItemDataNode(selectedItemID)
-                    if dataNode and dataNode.IsA("vtkMRMLModelNode"):
-                        return dataNode
-        except Exception:
-            pass
-
-        return None
-
     def _writeBinaryPly(self, polyData, filePath):
         plyWriter = vtk.vtkPLYWriter()
         plyWriter.SetFileName(filePath)
@@ -142,12 +132,15 @@ class QuantificationColorExporterLogic(ScriptedLoadableModuleLogic):
                 "GLB export cancelled: installation of the 'trimesh' package was not authorized."
             )
 
-    def exportSelectedModel(self, outputDir, formatChoice):
-        modelNode = self.getSelectedModelNode()
-        if not modelNode:
+    def exportModel(self, modelNode, outputDir, formatChoice):
+        """
+        Bakes active scalar LUT colors into RGB vertex attributes and exports
+        the specified vtkMRMLModelNode in true RAS coordinates.
+        """
+        if not modelNode or not modelNode.IsA("vtkMRMLModelNode"):
             raise RuntimeError(
-                "No 3D model is selected in the Subject Hierarchy (Data module). "
-                "Please select a model node before exporting."
+                "No 3D model is selected in the 'Model to export' dropdown. "
+                "Please select a valid model node before exporting."
             )
 
         rawPolyData = modelNode.GetPolyData()
