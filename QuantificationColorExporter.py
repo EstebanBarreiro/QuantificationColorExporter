@@ -21,8 +21,9 @@ class QuantificationColorExporter(ScriptedLoadableModule):
         self.parent.helpText = (
             "Extracts scalar quantification values (e.g., Absolute Closest Point distances, "
             "thickness maps) from the model selected in the module's dropdown selector, applies "
-            "parent transforms into true RAS world coordinates, bakes the active Lookup Table (LUT) "
-            "into 8-bit RGB vertex colors, and exports full-resolution .glb and .ply files."
+            "parent transforms into true RAS world coordinates, enforces consistent outward-facing "
+            "normals, bakes the active Lookup Table (LUT) into 8-bit RGB vertex colors, and exports "
+            "full-resolution .glb and .ply files."
         )
         self.parent.acknowledgementText = (
             "Created by Esteban Barreiro (Ágora 3D Academy) using Google Gemini."
@@ -67,11 +68,20 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
         self.formatComboBox.addItem("Both (.glb and .ply)")
         parametersFormLayout.addRow("Output format:", self.formatComboBox)
 
+        # Optional manual normal flip for open surface meshes
+        self.invertNormalsCheckBox = qt.QCheckBox("Invert normals (Flip face orientation)")
+        self.invertNormalsCheckBox.toolTip = (
+            "Reverses triangle winding order and normals. Useful for open surface meshes "
+            "whose outward face appears inverted in external viewers."
+        )
+        self.invertNormalsCheckBox.checked = False
+        parametersFormLayout.addRow(self.invertNormalsCheckBox)
+
         # Primary export action button
         self.exportButton = qt.QPushButton("Export Selected Model (RAS + Baked Colors)")
         self.exportButton.toolTip = (
             "Exports the model chosen in the selector above in RAS coordinates "
-            "with baked RGB vertex colors."
+            "with consistent outward-facing normals and baked RGB vertex colors."
         )
         self.exportButton.setStyleSheet(
             "font-weight: bold; background-color: #2c3e50; color: white; padding: 8px;"
@@ -86,9 +96,10 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
         modelNode = self.modelSelector.currentNode()
         outputDir = self.outputDirectoryButton.directory
         formatChoice = self.formatComboBox.currentText
+        invertNormals = self.invertNormalsCheckBox.checked
 
         try:
-            exportedFiles = logic.exportModel(modelNode, outputDir, formatChoice)
+            exportedFiles = logic.exportModel(modelNode, outputDir, formatChoice, invertNormals)
             filesList = "\n".join(exportedFiles)
             qt.QMessageBox.information(
                 slicer.util.mainWindow(),
@@ -103,6 +114,43 @@ class QuantificationColorExporterWidget(ScriptedLoadableModuleWidget):
 # 3. PROCESSING LOGIC, RAS TRANSFORMATION & VERTEX COLOR BAKING
 # =========================================================================
 class QuantificationColorExporterLogic(ScriptedLoadableModuleLogic):
+    def _isNegativeDeterminantTransform(self, transformNode):
+        """
+        Returns True if the cumulative linear transform to world space has a
+        negative determinant (reflection), which inverts triangle winding order.
+        """
+        if not transformNode:
+            return False
+        matrix = vtk.vtkMatrix4x4()
+        transformNode.GetMatrixTransformToWorld(matrix)
+        return matrix.Determinant() < 0.0
+
+    def _orientNormalsOutward(self, polyData, reverseWinding=False):
+        """
+        Optionally reverses cell winding order for negative-determinant transforms
+        or manual inversion, and runs vtkPolyDataNormals to enforce consistent
+        normals without splitting vertices or disrupting point scalar indexing.
+        """
+        currentPolyData = polyData
+
+        if reverseWinding:
+            reverseSense = vtk.vtkReverseSense()
+            reverseSense.SetInputData(currentPolyData)
+            reverseSense.ReverseCellsOn()
+            reverseSense.ReverseNormalsOn()
+            reverseSense.Update()
+            currentPolyData = reverseSense.GetOutput()
+
+        normalsFilter = vtk.vtkPolyDataNormals()
+        normalsFilter.SetInputData(currentPolyData)
+        normalsFilter.ComputePointNormalsOn()
+        normalsFilter.ComputeCellNormalsOn()
+        normalsFilter.ConsistencyOn()
+        normalsFilter.AutoOrientNormalsOn()
+        normalsFilter.SplittingOff()
+        normalsFilter.Update()
+        return normalsFilter.GetOutput()
+
     def _writeBinaryPly(self, polyData, filePath):
         plyWriter = vtk.vtkPLYWriter()
         plyWriter.SetFileName(filePath)
@@ -132,10 +180,11 @@ class QuantificationColorExporterLogic(ScriptedLoadableModuleLogic):
                 "GLB export cancelled: installation of the 'trimesh' package was not authorized."
             )
 
-    def exportModel(self, modelNode, outputDir, formatChoice):
+    def exportModel(self, modelNode, outputDir, formatChoice, invertNormals=False):
         """
-        Bakes active scalar LUT colors into RGB vertex attributes and exports
-        the specified vtkMRMLModelNode in true RAS coordinates.
+        Applies parent MRML transforms into true RAS world coordinates, ensures
+        consistent normals with optional manual flip, bakes active scalar LUT
+        colors into RGB vertex attributes, and exports the specified model node.
         """
         if not modelNode or not modelNode.IsA("vtkMRMLModelNode"):
             raise RuntimeError(
@@ -153,6 +202,7 @@ class QuantificationColorExporterLogic(ScriptedLoadableModuleLogic):
         rasPolyData = vtk.vtkPolyData()
         rasPolyData.DeepCopy(rawPolyData)
 
+        hasNegativeTransform = False
         transformNode = modelNode.GetParentTransformNode()
         if transformNode:
             rasTransform = vtk.vtkGeneralTransform()
@@ -163,6 +213,12 @@ class QuantificationColorExporterLogic(ScriptedLoadableModuleLogic):
             transformFilter.SetTransform(rasTransform)
             transformFilter.Update()
             rasPolyData = transformFilter.GetOutput()
+
+            hasNegativeTransform = self._isNegativeDeterminantTransform(transformNode)
+
+        # Enforce consistent normals and apply optional manual flip
+        reverseWinding = hasNegativeTransform ^ invertNormals
+        rasPolyData = self._orientNormalsOutward(rasPolyData, reverseWinding=reverseWinding)
 
         # Retrieve active scalar array and Lookup Table (LUT)
         scalars = rasPolyData.GetPointData().GetScalars()
